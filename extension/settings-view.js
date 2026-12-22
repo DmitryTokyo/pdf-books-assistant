@@ -1,4 +1,4 @@
-import { requestModels, savedSettings, saveSettings } from './codex-settings.js';
+import { requestModels, savedSettings, saveSettings } from './model-settings.js';
 
 const $ = id => document.getElementById(id);
 const sizes = ['short', 'long'];
@@ -12,29 +12,44 @@ export function createSettingsView() {
   const form = $('settings-form');
   const status = $('settings-status');
   const retry = $('retry-settings');
-  let models = [];
+  let providers = [];
   let defaults;
   let generation = 0;
 
+  const chosenProvider = size => providers.find(item => item.provider === $(size + '-provider').value);
+
+  function fillModels(size, wanted) {
+    const { models } = chosenProvider(size);
+    const select = $(size + '-model');
+    select.replaceChildren(...models.map(item => new Option(item.name, item.model)));
+    select.value = models.some(item => item.model === wanted) ? wanted : models[0].model;
+  }
+
   function fillEfforts(size, wanted) {
-    const { efforts } = models.find(item => item.model === $(size + '-model').value);
+    const { efforts } = chosenProvider(size).models.find(item => item.model === $(size + '-model').value);
     const select = $(size + '-effort');
     select.replaceChildren(...efforts.map(effort => new Option(effortNames[effort], effort)));
     select.value = [wanted, defaults[size].effort].find(effort => efforts.includes(effort)) ?? efforts[0];
   }
 
   function show(settings) {
-    for (const size of sizes) {
-      const { model, effort } = settings[size] ?? defaults[size];
-      // Keep a saved model visible after Codex removes it from the list.
+    const chosen = Object.fromEntries(sizes.map(size => [size, { provider: 'codex', ...(settings[size] ?? defaults[size]) }]));
+    for (const { provider, model, effort } of Object.values(chosen)) {
+      // Keep a saved model visible after its provider stops listing it.
+      const { models } = providers.find(item => item.provider === provider);
       if (!models.some(item => item.model === model)) {
-        models.push({ model, name: model + ' (нет в списке Codex)', efforts: [effort] });
+        models.push({ model, name: model + ' (нет в списке)', efforts: [effort] });
       }
     }
     for (const size of sizes) {
-      const { model, effort } = settings[size] ?? defaults[size];
-      $(size + '-model').replaceChildren(...models.map(item => new Option(item.name, item.model)));
-      $(size + '-model').value = model;
+      const { provider, model, effort } = chosen[size];
+      $(size + '-provider').replaceChildren(...providers.map(item => {
+        const option = new Option(item.name + (item.error ? ' — недоступен' : ''), item.provider);
+        option.disabled = Boolean(item.error);
+        return option;
+      }));
+      $(size + '-provider').value = provider;
+      fillModels(size, model);
       fillEfforts(size, effort);
     }
   }
@@ -56,11 +71,12 @@ export function createSettingsView() {
     try {
       const [reply, settings] = await Promise.all([requestModels(), savedSettings()]);
       if (current !== generation) return;
-      models = reply.models.filter(item => item.efforts.length);
+      providers = reply.providers;
+      for (const item of providers) item.models = item.models.filter(model => model.efforts.length);
       defaults = reply.defaults;
       show(settings);
       form.hidden = false;
-      status.textContent = '';
+      status.textContent = providers.map(item => item.error).filter(Boolean).join(' ');
     } catch (error) {
       if (current !== generation) return;
       status.textContent = 'Не удалось загрузить список моделей. ' + error.message;
@@ -70,10 +86,15 @@ export function createSettingsView() {
 
   form.addEventListener('change', event => {
     for (const size of sizes) {
-      if (event.target.id === size + '-model') fillEfforts(size, $(size + '-effort').value);
+      if (event.target.id === size + '-provider') fillModels(size);
+      if ([size + '-provider', size + '-model'].includes(event.target.id)) fillEfforts(size, $(size + '-effort').value);
     }
     void save(Object.fromEntries(sizes.map(size =>
-      [size, { model: $(size + '-model').value, effort: $(size + '-effort').value }])));
+      [size, {
+        provider: $(size + '-provider').value,
+        model: $(size + '-model').value,
+        effort: $(size + '-effort').value,
+      }])));
   });
   $('reset-settings').addEventListener('click', () => {
     show({});

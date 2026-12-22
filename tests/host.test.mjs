@@ -88,6 +88,44 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 `;
 
+const mockClaude = `#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { text } from 'node:stream/consumers';
+
+const args = process.argv.slice(2);
+if (args.includes('--input-format')) {
+  process.stdin.once('data', (data) => {
+    assert.equal(JSON.parse(data).request.subtype, 'initialize');
+    const supportedEffortLevels = ['low', 'max', 'future'];
+    console.log(JSON.stringify({ type: 'control_response', response: { response: { models: [
+      { value: 'default', displayName: 'Default', supportedEffortLevels },
+      { value: 'opus', displayName: 'Opus 5.6', supportedEffortLevels },
+      { value: 'claude-haiku-4-5', displayName: 'Haiku 4.5' },
+    ] } } }));
+  });
+  await new Promise((resolve) => process.stdin.once('end', resolve));
+  process.exit();
+}
+const option = (name) => args[args.indexOf(name) + 1];
+assert.equal(option('--model'), 'opus');
+assert.equal(option('--effort'), 'high');
+assert.equal(option('--tools'), '');
+for (const flag of ['--restricted', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert(args.includes(flag));
+assert.deepEqual(readdirSync('.'), []);
+const prompt = await text(process.stdin);
+const send = (message) => console.log(JSON.stringify(message));
+const delta = (value) => send({ type: 'stream_event', event: { type: 'content_block_delta', delta: value } });
+send({ type: 'system', subtype: 'init', tools: prompt === 'tools' ? ['Bash'] : [], mcp_servers: [] });
+delta({ type: 'thinking_delta', thinking: 'Скрытые рассуждения' });
+delta({ type: 'text_delta', text: 'Краткий ' });
+if (prompt === 'cancel') setInterval(() => {}, 1000);
+else if (prompt === 'login') {
+  send({ type: 'result', subtype: 'success', is_error: true, api_error_status: null, result: 'Not logged in · Please run /login' });
+  process.exitCode = 1;
+} else send({ type: 'result', subtype: 'success', is_error: false, result: 'Краткий ответ' });
+`;
+
 function frame(message) {
   const payload = Buffer.from(JSON.stringify(message));
   const header = Buffer.alloc(4);
@@ -111,8 +149,10 @@ async function createHost(t, extraEnv = {}) {
   const temporary = await mkdtemp(join(tmpdir(), 'pdf-native-test-'));
   const command = join(temporary, 'codex.mjs');
   await writeFile(command, mockCodex, { mode: 0o700 });
+  const claude = join(temporary, 'claude.mjs');
+  await writeFile(claude, mockClaude, { mode: 0o700 });
   const host = spawn(process.execPath, [fileURLToPath(new URL('../host/host.mjs', import.meta.url))], {
-    env: { ...process.env, ...extraEnv, PDF_ASSISTANT_CODEX: command },
+    env: { ...process.env, PDF_ASSISTANT_CLAUDE: claude, ...extraEnv, PDF_ASSISTANT_CODEX: command },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(host, 'close');
@@ -166,8 +206,36 @@ test('lists visible models without agent-only effort levels', { timeout: 5000 },
   send({ type: 'models', id: 'list' });
   const reply = await read();
   assert.equal(reply.type, 'models');
-  assert.deepEqual(reply.models, [{ model: 'gpt-6-luna', name: 'GPT-6-Luna', efforts: ['low', 'max'] }]);
-  assert.deepEqual(reply.defaults.long, { model: 'gpt-6.3-astra', effort: 'high' });
+  const [codex, claude] = reply.providers;
+  assert.deepEqual(codex.models, [{ model: 'gpt-6-luna', name: 'GPT-6-Luna', efforts: ['low', 'max'] }]);
+  assert.deepEqual(claude.models, [{ model: 'opus', name: 'Opus 5.6', efforts: ['low', 'max'] }]);
+  assert.deepEqual(reply.defaults.long, { provider: 'codex', model: 'gpt-6.3-astra', effort: 'high' });
+});
+
+test('keeps Codex available when Claude is not installed', { timeout: 5000 }, async t => {
+  const { send, read } = await createHost(t, { PDF_HOST_TEST_LIST: '1', PDF_ASSISTANT_CLAUDE: '/missing/claude' });
+  send({ type: 'models', id: 'list' });
+  const [codex, claude] = (await read()).providers;
+  assert.equal(codex.models.length, 1);
+  assert.deepEqual(claude.models, []);
+  assert.match(claude.error, /Claude CLI не найден/);
+});
+
+test('answers through Claude without tools and reports its failures', { timeout: 10_000 }, async t => {
+  const { send, read } = await createHost(t);
+  const settings = { provider: 'claude', model: 'opus', effort: 'high' };
+  send({ type: 'run', id: 'answer', prompt: 'Текст', settings });
+  assert.deepEqual(await read(), { type: 'delta', id: 'answer', text: 'Краткий ' });
+  assert.deepEqual(await read(), { type: 'done', id: 'answer', text: 'Краткий ответ' });
+  send({ type: 'run', id: 'stop', prompt: 'cancel', settings });
+  assert.equal((await read()).type, 'delta');
+  send({ type: 'cancel', id: 'stop' });
+  assert.deepEqual(await read(), { type: 'cancelled', id: 'stop' });
+  send({ type: 'run', id: 'login', prompt: 'login', settings });
+  assert.equal((await read()).type, 'delta');
+  assert.match((await read()).message, /Войди в Claude/);
+  send({ type: 'run', id: 'tools', prompt: 'tools', settings });
+  assert.match((await read()).message, /отключение инструментов/);
 });
 
 test('cancels a running Codex turn and rejects an interactive approval', { timeout: 5_000 }, async (t) => {

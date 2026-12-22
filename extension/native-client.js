@@ -1,10 +1,12 @@
-import { savedSettings } from './codex-settings.js';
+import { savedSettings } from './model-settings.js';
 
 const hostName = 'com.pdf_books_assistant.chrome';
 
 export class NativeClient {
   #port = null;
   #pending = null;
+  // The provider of the latest request. It signs the finished answer.
+  provider;
 
   #connect() {
     if (this.#port) return this.#port;
@@ -49,6 +51,7 @@ export class NativeClient {
     const settings = (await savedSettings())[synthesis ? 'long' : 'short'];
     signal?.throwIfAborted();
     if (this.#pending) throw new Error('Дождитесь завершения текущего запроса.');
+    this.provider = settings?.provider ?? 'codex';
     const port = this.#connect();
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -56,7 +59,7 @@ export class NativeClient {
         signal?.removeEventListener('abort', abort);
         this.#pending = null;
         if (error) reject(error);
-        else if (typeof text !== 'string' || !text.trim()) reject(new Error('Codex вернул пустой ответ.'));
+        else if (typeof text !== 'string' || !text.trim()) reject(new Error('Модель вернула пустой ответ.'));
         else resolve(text);
       };
       const abort = () => {

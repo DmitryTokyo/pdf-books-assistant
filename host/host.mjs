@@ -1,4 +1,5 @@
-import { listModels, runCodex } from './codex.mjs';
+import { listModels as listClaude, runClaude } from './claude.mjs';
+import { DEFAULTS, listModels as listCodex, runCodex } from './codex.mjs';
 import { createBookTransfer, executeLibrary } from './library.mjs';
 
 // Chrome Native Messaging uses four native-endian bytes followed by UTF-8 JSON.
@@ -38,7 +39,9 @@ async function start(id, { prompt, synthesis, settings }) {
   active = { id, controller };
   let outcome;
   try {
-    const text = await runCodex(prompt, {
+    // Settings saved by version 0.1.1 have no provider and mean Codex.
+    const run = settings?.provider === 'claude' ? runClaude : runCodex;
+    const text = await run(prompt, {
       signal: controller.signal,
       synthesis: synthesis === true,
       settings,
@@ -46,7 +49,7 @@ async function start(id, { prompt, synthesis, settings }) {
     });
     outcome = { type: 'done', id, text };
   } catch (error) {
-    outcome = { type: 'error', id, message: error.message || 'Не удалось запустить Codex.' };
+    outcome = { type: 'error', id, message: error.message || 'Не удалось получить ответ.' };
   } finally {
     active = undefined;
   }
@@ -54,11 +57,18 @@ async function start(id, { prompt, synthesis, settings }) {
 }
 
 async function sendModels(id) {
-  try {
-    send({ type: 'models', id, ...await listModels() });
-  } catch (error) {
-    send({ type: 'error', id, message: error.message });
-  }
+  const describe = async (provider, name, list) => {
+    try {
+      return { provider, name, models: await list() };
+    } catch (error) {
+      return { provider, name, models: [], error: error.message };
+    }
+  };
+  const providers = await Promise.all([
+    describe('codex', 'Codex', listCodex),
+    describe('claude', 'Claude', listClaude),
+  ]);
+  send({ type: 'models', id, providers, defaults: DEFAULTS });
 }
 
 async function finishNotes(id, chunks) {
@@ -134,7 +144,7 @@ function receive(message) {
       Buffer.byteLength(message.prompt) > MAX_PROMPT_BYTES) {
     send({ type: 'error', id, message: 'Запрос пустой, слишком большой или в неизвестном формате.' });
   } else if (active) {
-    send({ type: 'error', id, message: 'Codex уже выполняет запрос в этой вкладке.' });
+    send({ type: 'error', id, message: 'Хост уже выполняет запрос в этой вкладке.' });
   } else {
     void start(id, message);
   }

@@ -1,5 +1,13 @@
 const hostName = 'com.pdf_books_assistant.chrome';
 
+const providerNames = { codex: 'Codex', claude: 'Claude' };
+
+// Answers saved before version 0.1.2 have no provider. Codex wrote them.
+export function providerName(provider = 'codex') {
+  return providerNames[provider] ?? provider;
+}
+
+// Version 0.1.1 stored Codex settings under this key, without a provider.
 // A missing "short" or "long" entry means that the host uses its default.
 export async function savedSettings() {
   const { codexSettings } = await chrome.storage.local.get('codexSettings');
