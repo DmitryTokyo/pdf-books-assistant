@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createBookTransfer, executeLibrary } from '../host/library.mjs';
+
+function setup(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'pdf-history-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const transfers = createBookTransfer(directory);
+  t.after(() => transfers.close());
+  const frame = msg => transfers.receive({ id: 'one', ...msg });
+  const run = request => executeLibrary(request, directory);
+  return { directory, frame, run, close: transfers.close };
+}
+
+function put(frame, bytes) {
+  const book = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(frame({ type: 'book-upload', book, size: bytes.length }).type, 'book-ready');
+  for (let i = 0; i < bytes.length; i += 192 * 1024) {
+    const data = bytes.subarray(i, i + 192 * 1024).toString('base64');
+    assert.equal(frame({ type: 'book-chunk', data }).type, 'book-ready');
+  }
+  assert.equal(frame({ type: 'book-end' }).type, 'book-done');
+  return book;
+}
+
+test('round-trips many chunks and verifies the stored copy', t => {
+  const { directory, frame, run, close } = setup(t);
+  const bytes = randomBytes(427575);
+  const book = put(frame, bytes);
+  assert.equal(run({ action: 'libraryHas', book }), true);
+  assert.equal(frame({ type: 'book-download', book }).size, bytes.length);
+  const chunks = [];
+  let message;
+  while ((message = frame({ type: 'book-next' })).type === 'book-chunk') chunks.push(Buffer.from(message.data, 'base64'));
+  assert.equal(message.type, 'book-done');
+  assert.deepEqual(Buffer.concat(chunks), bytes);
+  writeFileSync(join(directory, 'books', book + '.pdf'), 'tampered');
+  frame({ type: 'book-download', book });
+  frame({ type: 'book-next' });
+  assert.throws(() => frame({ type: 'book-next' }), /повреждена/);
+  close();
+  assert.equal(run({ action: 'libraryHas', book }), false);
+  assert.equal(put(frame, bytes), book);
+  assert.equal(run({ action: 'libraryHas', book }), true);
+});
+
+test('rejects invalid keys and incomplete or interrupted copies without publishing the PDF', t => {
+  const { frame, directory, close, run } = setup(t);
+  const book = 'a'.repeat(64);
+  assert.throws(() => frame({ type: 'book-download', book: '../notes.sqlite' }), /идентификатор/);
+  frame({ type: 'book-upload', book, size: 4 });
+  frame({ type: 'book-chunk', data: Buffer.from('fake').toString('base64') });
+  assert.throws(() => frame({ type: 'book-end' }), /повреждена/);
+  close();
+  assert.equal(run({ action: 'libraryHas', book }), false);
+  frame({ type: 'book-upload', book, size: 9999 });
+  close();
+  assert.deepEqual(readdirSync(join(directory, 'books')), []);
+  assert.throws(() => run({ action: 'libraryVisit', book, name: 'absent.pdf', pageCount: 2 }), /отсутствует/);
+  assert.deepEqual(run({ action: 'libraryList' }), []);
+});
+
+test('restores independent reading positions, ignores stale writes and deduplicates renamed books', t => {
+  const { frame, run } = setup(t);
+  const first = put(frame, Buffer.from('first PDF'));
+  const second = put(frame, Buffer.from('second PDF'));
+  const visit = (book, name) => run({ action: 'libraryVisit', book, name, pageCount: 15 });
+  const position = (book, page, at) => run({ action: 'libraryPosition', book, page, at });
+  assert.equal(visit(first, 'same.pdf').page, 1);
+  position(first, 9, 20.25);
+  position(first, 2, 20.1);
+  visit(second, 'same.pdf');
+  position(second, 3, 21);
+  assert.deepEqual(run({ action: 'libraryList' }).map(r => r.page), [3, 9]);
+  assert.equal(visit(first, 'renamed.pdf').page, 9);
+  position(first, 16, 25);
+  assert.deepEqual(run({ action: 'libraryList' }).map(r => [r.name, r.page]), [['renamed.pdf', 9], ['same.pdf', 3]]);
+});

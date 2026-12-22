@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Помощник для PDF</title>
+  <link rel="stylesheet" href="vendor/web/pdf_viewer.css">
+  <link rel="stylesheet" href="pdf-reader.css">
+  <link rel="stylesheet" href="reader.css">
+  <script type="module" src="reader.js"></script>
+  <script type="module" src="reader-layout.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="identity">
+      <span class="app-mark" aria-hidden="true"><i></i></span>
+      <div class="identity-text">
+        <h1>Помощник для PDF</h1>
+        <p id="file-name" hidden></p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <a class="help-link" href="help.html" target="_blank" rel="noopener" title="Как пользоваться"><span class="help-mark" aria-hidden="true">?</span><span class="help-label">Как пользоваться</span><span class="visually-hidden"> (в новой вкладке)</span></a>
+      <button id="update-app" type="button" aria-label="Обновить приложение" title="Обновить приложение"><span aria-hidden="true">↻</span><span class="update-label"> Обновить приложение</span></button>
+      <button id="open-history" type="button" aria-haspopup="dialog" aria-controls="history-panel">История</button>
+      <button id="open-file" type="button">Открыть PDF</button>
+    </div>
+    <input id="file-picker" type="file" accept="application/pdf,.pdf" hidden>
+  </header>
+
+  <dialog id="history-panel" aria-labelledby="history-title">
+    <div class="history-heading">
+      <h2 id="history-title">История чтения</h2>
+      <button id="close-history" class="icon-button" type="button" aria-label="Закрыть историю" autofocus>×</button>
+    </div>
+    <p id="history-status" role="status"></p>
+    <button id="retry-history" type="button" hidden>Повторить</button>
+    <ul id="history-list"></ul>
+  </dialog>
+
+  <div class="pane-switcher" role="group" aria-label="Область просмотра">
+    <button id="show-document" type="button" aria-controls="document-pane" aria-pressed="true">Книга</button>
+    <button id="show-assistant" type="button" aria-controls="assistant-pane" aria-pressed="false">Чат<span class="selection-indicator"> · выделение</span></button>
+    <button id="show-notes" type="button" aria-controls="notes-panel" aria-pressed="false">Заметки</button>
+  </div>
+  <main class="workspace">
+    <section id="document-pane" class="document-pane" aria-label="Просмотр PDF">
+      <div class="document-toolbar" id="document-toolbar" hidden>
+        <div class="page-controls" role="group" aria-label="Страницы">
+          <button id="previous-page" class="icon-button" type="button" aria-label="Предыдущая страница" title="Предыдущая страница">‹</button>
+          <form id="page-form">
+            <label class="page-label" for="page-number" title="Позиция страницы в PDF">PDF<span class="visually-hidden">, позиция страницы</span></label>
+            <input id="page-number" inputmode="numeric" size="4" autocomplete="off" aria-describedby="page-count printed-label">
+            <span id="page-count"></span>
+          </form>
+          <button id="next-page" class="icon-button" type="button" aria-label="Следующая страница" title="Следующая страница">›</button>
+          <span id="printed-label"></span>
+        </div>
+        <div class="zoom-controls" role="group" aria-label="Масштаб">
+          <button id="zoom-out" class="icon-button" type="button" aria-label="Уменьшить" title="Уменьшить">−</button>
+          <button id="zoom-reset" type="button" aria-label="Сбросить масштаб" title="Сбросить масштаб">100%</button>
+          <button id="zoom-in" class="icon-button" type="button" aria-label="Увеличить" title="Увеличить">+</button>
+        </div>
+        <div class="document-tools">
+          <button id="toggle-outline" type="button" aria-expanded="false" aria-controls="outline-panel">Оглавление</button>
+          <button id="toggle-search" type="button" aria-expanded="false" aria-controls="search-panel">Поиск</button>
+        </div>
+      </div>
+      <div class="document-body">
+        <div id="empty-document" class="empty-document">
+          <div class="book-cover" aria-hidden="true"><i></i></div>
+          <h2>Откройте книгу</h2>
+          <p>Перетащите сюда PDF или выберите файл на устройстве.</p>
+          <button id="empty-open-file" class="primary" type="button">Выбрать PDF</button>
+        </div>
+        <p id="document-status" class="document-status" role="status" hidden></p>
+        <div id="pdf-pages" role="region" aria-label="Страницы книги" tabindex="0" hidden></div>
+        <div id="selection-actions" class="selection-actions" role="group" aria-label="Действия с выделением" hidden>
+          <button id="explain" type="button">Объяснить</button>
+          <button id="add-note" type="button">Добавить заметку</button>
+        </div>
+        <section id="outline-panel" class="document-popover" aria-label="Оглавление" hidden>
+          <div id="outline-results" class="document-results"></div>
+        </section>
+        <section id="search-panel" class="document-popover" aria-label="Поиск по PDF" hidden>
+          <form id="search-form">
+            <label class="visually-hidden" for="search-query">Найти в PDF</label>
+            <input id="search-query" type="search" placeholder="Найти в PDF" required>
+            <button type="submit">Найти</button>
+          </form>
+          <p id="search-status" role="status" hidden></p>
+          <div id="search-results" class="document-results"></div>
+        </section>
+      </div>
+    </section>
+
+    <aside id="assistant-pane" class="assistant-pane" aria-label="Помощник по книге">
+      <div class="assistant-header">
+        <div class="assistant-tabs" role="group" aria-label="Раздел помощника">
+          <button id="tab-chat" type="button" aria-controls="chat-panel" aria-pressed="true">Чат с Codex</button>
+          <button id="tab-notes" type="button" aria-controls="notes-panel" aria-pressed="false">Заметки</button>
+        </div>
+        <button id="clear-chat" type="button" hidden>Очистить чат</button>
+      </div>
+      <div id="chat-panel">
+      <details id="summary-panel" class="summary-panel">
+        <summary>Пересказ и объяснение<span class="chevron" aria-hidden="true"></span></summary>
+        <form id="summary-form">
+          <div id="summary-chapter-field" class="form-field" hidden>
+            <label for="summary-chapter">Раздел из оглавления</label>
+            <select id="summary-chapter"><option value="">Выбрать диапазон вручную</option></select>
+          </div>
+          <div class="form-field">
+            <label for="summary-range">Страница или диапазон</label>
+            <input id="summary-range" type="text" autocomplete="off" aria-describedby="summary-range-status" placeholder="Например, 120–125" required>
+          </div>
+          <label class="checkbox-label"><input id="summary-physical" type="checkbox"> По позициям в PDF</label>
+          <p id="summary-range-status" aria-live="polite"></p>
+          <div class="summary-actions">
+            <button id="summarize" class="primary" type="submit">Пересказать</button>
+            <button id="explain-range" type="submit">Объяснить</button>
+            <button id="cancel-summary" type="button">К переписке</button>
+          </div>
+        </form>
+      </details>
+      <div id="messages" class="messages" role="log" aria-label="Переписка" tabindex="0">
+        <div id="chat-empty" class="chat-empty">
+          <h3>Обсудите книгу</h3>
+          <p class="no-book-hint">Откройте PDF, чтобы задать вопрос по тексту или получить пересказ главы.</p>
+          <p class="book-hint">Задайте вопрос о странице или выделите фрагмент в книге и нажмите «Объяснить».</p>
+        </div>
+      </div>
+      <div class="assistant-footer">
+        <p id="chat-storage-status" role="status" hidden></p>
+        <div class="job-row">
+          <p id="job-status" role="status"></p>
+          <button id="stop" type="button" hidden>Остановить</button>
+        </div>
+        <section id="selection-context" class="selection-context" aria-label="Выделенный текст" hidden>
+          <div class="section-heading">
+            <p id="selection-pages"></p>
+            <button id="clear-selection" class="icon-button" type="button" aria-label="Убрать выделение" title="Убрать выделение">×</button>
+          </div>
+          <blockquote id="selection-text" tabindex="0"></blockquote>
+        </section>
+        <form id="question-form">
+          <div class="question-context">
+            <p id="question-source"></p>
+            <label id="current-page-option" class="checkbox-label" hidden><input id="use-current-page" type="checkbox"> Спросить о текущей странице</label>
+          </div>
+          <div class="compose-box">
+            <label class="visually-hidden" for="question">Вопрос к Codex</label>
+            <textarea id="question" rows="2" maxlength="4000" aria-describedby="question-source" title="Enter — отправить, Shift+Enter — новая строка" placeholder="Задайте вопрос по тексту" required></textarea>
+            <button id="send-question" class="primary" type="submit" title="Отправить вопрос">Отправить</button>
+          </div>
+        </form>
+        <details class="privacy-note">
+          <summary>Что получает OpenAI?</summary>
+          <p>Чат хранится на устройстве. При запросе источник, вопрос и контекст переписки передаются в OpenAI.</p>
+        </details>
+      </div>
+      </div>
+    </aside>
+
+    <section id="notes-panel" aria-labelledby="notes-title" hidden>
+      <header class="notes-heading">
+        <h2 id="notes-title" tabindex="-1">Заметки по книге</h2>
+        <button id="close-notes" type="button" aria-controls="document-pane">К книге</button>
+      </header>
+      <div class="note-status-row">
+        <p id="note-status" role="status"></p>
+        <button id="note-cancel" type="button" hidden>Остановить</button>
+        <button id="note-retry" type="button" hidden>Повторить</button>
+      </div>
+      <div id="notes-empty" class="chat-empty">
+        <h3>Заметок пока нет</h3>
+        <p class="no-book-hint">Откройте PDF, чтобы увидеть заметки к книге.</p>
+        <p class="book-hint">Выделите фрагмент и нажмите «Добавить заметку».</p>
+      </div>
+      <div id="note-editor" hidden>
+        <div class="note-index">
+          <h3 id="note-index-title">Список заметок</h3>
+          <nav id="note-navigation" aria-labelledby="note-index-title"></nav>
+          <label class="visually-hidden" for="note-list">Выберите заметку</label>
+          <select id="note-list"></select>
+        </div>
+        <div id="note-detail">
+          <div class="note-content">
+            <div class="note-actions note-toolbar">
+              <button id="note-copy-id" type="button" aria-live="polite">Копировать ID</button>
+              <button id="note-edit" type="button" aria-controls="note-edit-form">Редактировать</button>
+            </div>
+            <article id="note-preview" class="note-markdown" aria-label="Текст заметки" tabindex="-1"></article>
+            <form id="note-edit-form" hidden>
+              <label for="note-text">Текст заметки</label>
+              <textarea id="note-text" rows="10" required></textarea>
+              <details id="note-conflict" hidden>
+                <summary>Посмотреть сохранённую версию</summary>
+                <p></p>
+              </details>
+              <div class="note-actions">
+                <button id="note-save" type="submit" class="primary">Сохранить</button>
+                <button id="note-revert" type="button" hidden>Отменить правки</button>
+                <button id="note-finish" type="button" aria-controls="note-preview">К просмотру</button>
+              </div>
+            </form>
+            <details class="note-source">
+              <summary>Фрагмент книги</summary>
+              <blockquote id="note-quote"></blockquote>
+              <div id="note-pages" aria-label="Страницы PDF"></div>
+            </details>
+            <section class="note-discussion" aria-label="Обсуждение заметки">
+              <h3>Обсуждение с Codex</h3>
+              <div id="note-turns" role="log" aria-label="Обсуждение заметки">
+                <div id="note-history"></div>
+                <div id="note-pending">
+                  <article class="message message-user">
+                    <h4>Вы</h4>
+                    <div class="message-body" id="note-sent-question"></div>
+                  </article>
+                  <article class="message message-assistant">
+                    <h4>Codex</h4>
+                    <div class="message-body note-markdown" id="note-live-answer"></div>
+                    <div id="note-discussion-controls"></div>
+                  </article>
+                </div>
+              </div>
+              <form id="note-discuss-form">
+                <label class="visually-hidden" for="note-question">Вопрос о заметке</label>
+                <textarea id="note-question" title="Enter — отправить, Shift+Enter — новая строка" rows="2" maxlength="4000" placeholder="Задайте вопрос или попросите уточнить формулировку" required></textarea>
+                <p id="note-dirty-hint" hidden>Сохраните правки, чтобы обсудить новую формулировку.</p>
+                <button id="note-send" type="submit">Отправить</button>
+              </form>
+            </section>
+            <div class="note-actions note-removal">
+              <button id="note-delete" type="button">Удалить заметку</button>
+              <button id="notes-clear" type="button">Очистить все заметки книги</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
