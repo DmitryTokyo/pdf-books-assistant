@@ -49,6 +49,7 @@ def start_background(browser):
 def choose_file(page, book):
     with page.expect_file_chooser() as picker:
         page.locator("#open-file").click()
+        page.locator("#choose-file").click()
     picker.value.set_files(book)
     expect(page.locator("#file-name")).to_have_text(book.name)
 

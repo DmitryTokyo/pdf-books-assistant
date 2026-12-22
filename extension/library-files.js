@@ -42,10 +42,15 @@ export async function cacheBook(book, data, signal) {
   signal?.throwIfAborted();
   if (await requestNotes({ action: 'libraryHas', book })) return;
   signal?.throwIfAborted();
+  const size = data instanceof Blob ? data.size : data.byteLength;
+  await sendBook({ book, size }, data, signal);
+}
+
+async function sendBook(target, data, signal) {
   const blob = data instanceof Blob;
-  const size = blob ? data.size : data.byteLength;
+  const { size } = target;
   await withBookPort(async exchange => {
-    await exchange({ type: 'book-upload', book, size }, 'book-ready');
+    await exchange({ type: 'book-upload', ...target }, 'book-ready');
     // Keep at most one encoded block in flight, even if the native host writes slowly.
     for (let offset = 0; offset < size; offset += chunkSize) {
       signal?.throwIfAborted();
@@ -60,9 +65,30 @@ export async function cacheBook(book, data, signal) {
   });
 }
 
-export async function loadBook(book, signal) {
+export function loadBook(book, signal) {
+  return receiveBook({ book }, signal);
+}
+
+export function listAppleBooks() {
+  return requestNotes({ action: 'libraryApple' });
+}
+
+export function linkAppleBook(name, book, pageCount) {
+  return requestNotes({ action: 'libraryLink', name, book, pageCount });
+}
+
+export function loadAppleBook(name, signal) {
+  return receiveBook({ apple: name }, signal);
+}
+
+// `previous` is the hash of the file that the reader opened or last saved.
+export function saveAppleBook(name, previous, book, data) {
+  return sendBook({ apple: name, previous, book, size: data.byteLength }, data);
+}
+
+async function receiveBook(target, signal) {
   return withBookPort(async exchange => {
-    const { size } = await exchange({ type: 'book-download', book }, 'book-size');
+    const { size } = await exchange({ type: 'book-download', ...target }, 'book-size');
     if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Неверный размер сохранённой книги.');
     const bytes = new Uint8Array(size);
     let offset = 0;

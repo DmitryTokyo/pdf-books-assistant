@@ -23,7 +23,7 @@
       <a class="help-link" href="help.html" target="_blank" rel="noopener" title="Как пользоваться"><span class="help-mark" aria-hidden="true">?</span><span class="help-label">Как пользоваться</span><span class="visually-hidden"> (в новой вкладке)</span></a>
       <button id="update-app" type="button" aria-label="Обновить приложение" title="Обновить приложение"><span aria-hidden="true">↻</span><span class="update-label"> Обновить приложение</span></button>
       <button id="open-history" type="button" aria-haspopup="dialog" aria-controls="history-panel">История</button>
-      <button id="open-file" type="button">Открыть PDF</button>
+      <button id="open-file" type="button" aria-haspopup="dialog" aria-controls="open-panel">Открыть PDF</button>
       <button id="open-settings" type="button" aria-haspopup="dialog" aria-controls="settings-panel" aria-label="Настройки" title="Настройки"><span aria-hidden="true">⚙</span></button>
     </div>
     <input id="file-picker" type="file" accept="application/pdf,.pdf" hidden>
@@ -37,6 +37,27 @@
     <p id="history-status" role="status"></p>
     <button id="retry-history" type="button" hidden>Повторить</button>
     <ul id="history-list"></ul>
+  </dialog>
+
+  <dialog id="open-panel" aria-labelledby="open-title">
+    <div class="history-heading">
+      <h2 id="open-title">Открыть PDF</h2>
+      <button id="close-open" class="icon-button" type="button" aria-label="Закрыть выбор PDF">×</button>
+    </div>
+    <div class="open-choices">
+      <button id="choose-file" class="primary" type="button" autofocus>Выбрать файл</button>
+      <button id="open-apple" type="button" aria-haspopup="dialog" aria-controls="apple-panel">Из Apple Books</button>
+    </div>
+  </dialog>
+
+  <dialog id="apple-panel" aria-labelledby="apple-title">
+    <div class="history-heading">
+      <h2 id="apple-title">Apple Books</h2>
+      <button id="close-apple" class="icon-button" type="button" aria-label="Закрыть список Apple Books" autofocus>×</button>
+    </div>
+    <p id="apple-status" role="status"></p>
+    <button id="retry-apple" type="button" hidden>Повторить</button>
+    <ul id="apple-list"></ul>
   </dialog>
 
   <dialog id="settings-panel" aria-labelledby="settings-title">
@@ -116,13 +137,17 @@
           <div class="book-cover" aria-hidden="true"><i></i></div>
           <h2>Откройте книгу</h2>
           <p>Перетащите сюда PDF или выберите файл на устройстве.</p>
-          <button id="empty-open-file" class="primary" type="button">Выбрать PDF</button>
+          <div class="open-choices">
+            <button id="empty-open-file" class="primary" type="button">Выбрать PDF</button>
+            <button id="empty-open-apple" type="button" aria-haspopup="dialog" aria-controls="apple-panel">Из Apple Books</button>
+          </div>
         </div>
         <p id="document-status" class="document-status" role="status" hidden></p>
         <div id="pdf-pages" role="region" aria-label="Страницы книги" tabindex="0" hidden></div>
         <div id="selection-actions" class="selection-actions" role="group" aria-label="Действия с выделением" hidden>
           <button id="explain" type="button">Объяснить</button>
           <button id="add-note" type="button">Добавить заметку</button>
+          <button id="highlight" type="button" hidden>Выделить</button>
         </div>
         <section id="outline-panel" class="document-popover" aria-label="Оглавление" hidden>
           <div id="outline-results" class="document-results"></div>

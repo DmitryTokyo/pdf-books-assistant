@@ -121,7 +121,10 @@ input:not([type=checkbox]), select, textarea {
 .empty-document h2, .chat-empty h3 { font-family: "Georgia", "Times New Roman", serif; font-weight: 500; letter-spacing: -.035em; }
 .empty-document h2 { margin: 0; font-size: clamp(31px, 3.5vw, 50px); line-height: 1.15; }
 .empty-document p { max-width: 34ch; margin: 10px 0 23px; color: var(--muted); }
-#empty-open-file { min-height: 40px; padding-inline: 20px; }
+.open-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.open-choices button { min-height: 40px; padding-inline: 20px; }
+#open-panel .open-choices { margin-top: 16px; }
+.empty-document .open-choices { justify-content: center; }
 .document-pane.dragging .document-body { outline: 2px dashed var(--green); outline-offset: -12px; }
 .document-status, .document-popover {
   position: absolute; z-index: 2; padding: 12px;
@@ -225,7 +228,6 @@ input:not([type=checkbox]), select, textarea {
   .identity { gap: 7px; }
   .app-mark { width: 28px; height: 28px; border-radius: 7px; }
   .identity h1 { font-size: 14px; }
-  #open-file { padding-inline: 8px; font-size: 12px; }
   .document-toolbar { justify-content: space-between; }
   .zoom-controls { margin-left: 0; }
   .document-tools { margin-inline-start: auto; }
@@ -400,7 +402,7 @@ body.show-notes :is(.document-pane, .assistant-pane) { visibility: hidden; }
   #note-list { display: block; width: 100%; }
 }
 
-#history-panel, #settings-panel {
+#history-panel, #open-panel, #apple-panel, #settings-panel {
   width: min(460px, calc(100vw - 24px));
   max-height: min(580px, calc(100dvh - 32px));
   overflow: auto;
@@ -411,28 +413,29 @@ body.show-notes :is(.document-pane, .assistant-pane) { visibility: hidden; }
   border-radius: 12px;
   box-shadow: 0 12px 40px #1c302c30;
 }
-#history-panel::backdrop, #settings-panel::backdrop { background: #19292459; }
+#history-panel::backdrop, #open-panel::backdrop, #apple-panel::backdrop, #settings-panel::backdrop { background: #19292459; }
 .history-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .history-heading h2 { margin: 0; font: 500 25px/1.2 Georgia, serif; }
-#history-status, #settings-status { margin: 14px 0 4px; color: var(--muted); overflow-wrap: anywhere; }
-#history-status:empty, #settings-status:empty, #history-list:empty { display: none; }
-#retry-history, #retry-settings { margin-top: 8px; }
+#history-status, #apple-status, #settings-status { margin: 14px 0 4px; color: var(--muted); overflow-wrap: anywhere; }
+#history-status:empty, #apple-status:empty, #settings-status:empty, #history-list:empty, #apple-list:empty { display: none; }
+#retry-history, #retry-apple, #retry-settings { margin-top: 8px; }
 #settings-panel { max-height: min(820px, calc(100dvh - 32px)); }
 #settings-form fieldset { margin: 14px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
 #settings-form legend { float: left; width: 100%; padding: 0; font-weight: 600; }
 #settings-form fieldset p { clear: both; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 #settings-form .form-field { grid-template-columns: 9.5em minmax(0, 1fr); align-items: center; margin-bottom: 8px; }
 #settings-form select { width: 100%; }
-#history-list { list-style: none; margin: 14px 0 0; padding: 0; }
-#history-list li { border-top: 1px solid var(--line); }
-#history-list button {
+:is(#history-list, #apple-list) { list-style: none; margin: 14px 0 0; padding: 0; }
+:is(#history-list, #apple-list) li { border-top: 1px solid var(--line); }
+:is(#history-list, #apple-list) button {
   display: grid; width: 100%; gap: 3px; padding: 10px 6px;
   text-align: start; overflow-wrap: anywhere; border: 0;
 }
-#history-list small { font-size: 12px; color: var(--muted); font-weight: 400; }
+:is(#history-list, #apple-list) small { font-size: 12px; color: var(--muted); font-weight: 400; }
 @media (max-width: 470px) {
-  #open-history { padding-inline: 8px; font-size: 12px; }
-  .app-header { gap: 6px; }
+  #open-history, #open-file { padding-inline: 5px; font-size: 12px; }
+  .header-actions { flex: 0 1 auto; flex-wrap: wrap; gap: 2px; }
+  .app-header { flex-wrap: wrap; gap: 6px; }
   .identity h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 

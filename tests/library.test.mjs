@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -79,4 +79,42 @@ test('restores independent reading positions, ignores stale writes and deduplica
   assert.equal(visit(first, 'renamed.pdf').page, 9);
   position(first, 16, 25);
   assert.deepEqual(run({ action: 'libraryList' }).map(r => [r.name, r.page]), [['renamed.pdf', 9], ['same.pdf', 3]]);
+});
+
+test('replaces an Apple Books file only when nobody changed it, and keeps its book key', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'pdf-apple-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const apple = join(directory, 'apple');
+  mkdirSync(apple);
+  const file = join(apple, 'Книга.pdf');
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+  const run = request => executeLibrary(request, directory, apple);
+  const transfers = createBookTransfer(directory, apple);
+  const frame = msg => transfers.receive({ id: 'one', ...msg });
+  const save = (previous, bytes) => {
+    frame({ type: 'book-upload', apple: 'Книга.pdf', previous, book: hash(bytes), size: bytes.length });
+    frame({ type: 'book-chunk', data: bytes.toString('base64') });
+    return frame({ type: 'book-end' });
+  };
+  const original = Buffer.from('original');
+  writeFileSync(file, original);
+  writeFileSync(join(apple, 'Роман.epub'), 'epub');
+  assert.deepEqual(run({ action: 'libraryApple' }), ['Книга.pdf']);
+  const book = put(frame, original);
+  const link = (content, pageCount) => run({ action: 'libraryLink', name: 'Книга.pdf', book: content, pageCount });
+  assert.equal(link(book, 5), book);
+  run({ action: 'libraryVisit', book, name: 'Книга.pdf', pageCount: 5 });
+
+  const marked = Buffer.from('original + mark');
+  assert.equal(save(book, marked).type, 'book-done');
+  assert.deepEqual(readFileSync(file), marked);
+  assert.equal(link(hash(marked), 5), book);
+  assert.equal(run({ action: 'libraryList' })[0].apple, 'Книга.pdf');
+
+  assert.throws(() => save(book, Buffer.from('stale')), /BOOK_CHANGED/);
+  transfers.close();
+  assert.deepEqual(readFileSync(file), marked);
+  assert.deepEqual(readdirSync(apple).sort(), ['Книга.pdf', 'Роман.epub'].sort());
+  assert.throws(() => frame({ type: 'book-download', apple: '../notes.sqlite' }), /имя/);
+  assert.equal(link(hash(marked), 9), hash(marked));
 });

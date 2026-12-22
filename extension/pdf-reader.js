@@ -1,7 +1,8 @@
 import { readOutline } from './pdf-outline.js';
 import { joinPageText, readSectionBoundary } from './pdf-section-text.js';
-import { AnnotationMode, GlobalWorkerOptions, TextLayer, getDocument } from "./vendor/build/pdf.mjs";
+import { AnnotationEditorType, AnnotationMode, GlobalWorkerOptions, TextLayer, getDocument } from "./vendor/build/pdf.mjs";
 import { PdfMouseSelection } from "./pdf-mouse-selection.js";
+import { highlightShape, mergeLines } from "./pdf-highlight.js";
 
 const vendorUrl = (path) => new URL(`./vendor/${path}`, import.meta.url).href;
 GlobalWorkerOptions.workerSrc = vendorUrl("build/pdf.worker.mjs");
@@ -10,6 +11,7 @@ const PAGE_GUTTER = 24;
 const PDF_TO_CSS_UNITS = 96 / 72;
 const MAX_CANVAS_PIXELS = 5_000_000;
 const SEARCH_LIMIT = 60;
+const HIGHLIGHT_COLOR = [255, 226, 89];
 
 function readSelectedText(range, layer) {
   if (!range.intersectsNode(layer)) return "";
@@ -33,6 +35,28 @@ function readSelectedText(range, layer) {
     if (node.nodeName === "BR") parts.push("\n");
   }
   return parts.join("").trim();
+}
+
+// Measure text nodes, because a range over whole elements repeats their boxes.
+function selectedRects(range, layer) {
+  const origin = layer.getBoundingClientRect();
+  const walker = layer.ownerDocument.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  const rects = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.data.trim() || !range.intersectsNode(node)) continue;
+    const part = layer.ownerDocument.createRange();
+    part.selectNodeContents(node);
+    if (node === range.startContainer) part.setStart(node, range.startOffset);
+    if (node === range.endContainer) part.setEnd(node, range.endOffset);
+    for (const rect of part.getClientRects()) {
+      if (rect.width < 0.5 || rect.height < 0.5) continue;
+      rects.push({
+        left: rect.left - origin.left, right: rect.right - origin.left,
+        top: rect.top - origin.top, bottom: rect.bottom - origin.top,
+      });
+    }
+  }
+  return rects;
 }
 
 function pageNumberOf(node) {
@@ -67,6 +91,7 @@ export class PdfReader {
   #fitWidth = 0;
   #currentPage = 0;
   #navigationTop = null;
+  #highlightId = 0;
   #searchId = 0;
   #renderFrame = 0;
   #selectionFrame = 0;
@@ -182,6 +207,53 @@ export class PdfReader {
     this.#container.scrollTop = record.element.offsetTop + Math.max(0, Math.min(top, viewport.height) - 16);
     this.#navigationTop = this.#container.scrollTop;
     this.#queueRender();
+  }
+
+  // Add the current selection to the open document. The caller saves the file.
+  highlightSelection() {
+    const selection = this.#container.ownerDocument.getSelection();
+    if (!this.#pdf || !selection?.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    const storage = this.#pdf.annotationStorage;
+    const added = [];
+    for (const record of this.#active) {
+      const { layer, viewport } = record.job ?? {};
+      if (!layer || !range.intersectsNode(layer)) continue;
+      const lines = mergeLines(selectedRects(range, layer));
+      if (!lines.length) continue;
+      // The editor prefix makes PDF.js write the entry as a new annotation.
+      const key = `pdfjs_internal_editor_assistant_${this.#highlightId++}`;
+      storage.setValue(key, {
+        annotationType: AnnotationEditorType.HIGHLIGHT,
+        color: HIGHLIGHT_COLOR,
+        opacity: 1,
+        pageIndex: record.number - 1,
+        rotation: 0,
+        ...highlightShape(lines, (x, y) => viewport.convertToPdfPoint(x, y)),
+      });
+      added.push({ key, record });
+    }
+    this.#repaint(added);
+    const pdf = this.#pdf;
+    return added.length ? {
+      undo: () => {
+        for (const { key } of added) storage.remove(key);
+        if (pdf === this.#pdf) this.#repaint(added);
+      },
+    } : null;
+  }
+
+  saveDocument() {
+    return this.#pdf.saveDocument();
+  }
+
+  #repaint(entries) {
+    for (const { record } of entries) {
+      if (!record.job?.canvas) continue;
+      this.#releaseCanvas(record.job);
+      record.job.paint = true;
+      this.#paint(record, record.job);
+    }
   }
 
   setZoom(scale) {
@@ -399,7 +471,7 @@ export class PdfReader {
     record.element.prepend(canvas);
     job.canvas = canvas;
     job.render = page.render({
-      canvas, viewport, annotationMode: AnnotationMode.DISABLE,
+      canvas, viewport, annotationMode: AnnotationMode.ENABLE_STORAGE,
       transform: [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0],
     });
     job.render.promise.catch((error) => {

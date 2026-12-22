@@ -7,8 +7,8 @@ import { providerName } from './model-settings.js';
 import { openChat, openNotes, submitOnEnter } from './reader-layout.js';
 import { PdfReader } from './pdf-reader.js';
 import { createReaderNotes } from './reader-notes.js';
-import { cacheBook, loadBook } from './library-files.js';
-import { createHistoryView } from './history-view.js';
+import { cacheBook, linkAppleBook, listAppleBooks, loadAppleBook, loadBook, saveAppleBook } from './library-files.js';
+import { createBookList } from './history-view.js';
 import { createSettingsView } from './settings-view.js';
 
 const $ = (id) => document.getElementById(id);
@@ -307,7 +307,7 @@ function resetTranscript() {
   syncControls();
 }
 
-async function openDocument(name, read, { pageHint, historyRecord } = {}) {
+async function openDocument(name, read, { pageHint, historyRecord, apple, notice = '' } = {}) {
   const version = ++loadVersion;
   bookLoad?.abort();
   bookLoad = new AbortController();
@@ -315,6 +315,7 @@ async function openDocument(name, read, { pageHint, historyRecord } = {}) {
   setPopover(null);
   actions.hidden = true;
   book = undefined;
+  $('highlight').hidden = true;
   quote = null;
   noteSelection = null;
   notes.setBook(null);
@@ -335,15 +336,18 @@ async function openDocument(name, read, { pageHint, historyRecord } = {}) {
     if (version !== loadVersion) return;
     $('pdf-pages').hidden = false;
     // PDF.js transfers the buffer to its worker. Hash it before opening.
-    const key = await bookKey(data);
+    const fileHash = await bookKey(data);
     if (version !== loadVersion) return;
-    if (historyRecord && key !== historyRecord.book) throw new Error('Сохранённая копия изменилась. Выберите исходный файл.');
+    if (historyRecord && !apple && fileHash !== historyRecord.book) throw new Error('Сохранённая копия изменилась. Выберите исходный файл.');
     const result = await reader.open(new Uint8Array(data));
     if (version !== loadVersion) return;
+    const key = apple ? await linkAppleBook(apple, fileHash, result.pageCount) : fileHash;
+    if (version !== loadVersion) return;
     let visit;
-    let historyError = '';
+    let historyError = notice;
     try {
-      if (!historyRecord) {
+      // Keep the first version of an Apple Books file as the copy of the original.
+      if (!historyRecord && key === fileHash) {
         showStatus('Сохраняю книгу в историю…');
         await cacheBook(key, source, bookLoad.signal);
       }
@@ -366,7 +370,9 @@ async function openDocument(name, read, { pageHint, historyRecord } = {}) {
       if (seen.has(label)) duplicateLabels.add(label);
       seen.add(label);
     }
-    book = { ...result, name, key, generation: saved.generation, duplicateLabels, inHistory: Boolean(visit), lastPage: visit?.page };
+    book = { ...result, name, key, generation: saved.generation, duplicateLabels, inHistory: Boolean(visit), lastPage: visit?.page,
+      apple: apple && { name: apple, fileHash } };
+    $('highlight').hidden = !apple;
     notes.setBook(book);
     mergeTurns(saved.turns);
     messageList.scrollTop = messageList.scrollHeight;
@@ -386,6 +392,58 @@ async function openDocument(name, read, { pageHint, historyRecord } = {}) {
     if (historyRecord) throw error;
     return false;
   }
+}
+
+async function openAppleBook(name, signal, options) {
+  const version = loadVersion;
+  const data = await loadAppleBook(name, signal);
+  if (signal?.aborted || version !== loadVersion) return false;
+  // PDF.js takes the buffer. The Blob keeps the bytes for the copy of the original.
+  return openDocument(name, () => new Blob([data]), { ...options, apple: name });
+}
+
+async function openRecord(record, signal, pageHint) {
+  const version = loadVersion;
+  let notice;
+  if (record.apple) {
+    try {
+      return await openAppleBook(record.apple, signal, { pageHint });
+    } catch (error) {
+      if (signal?.aborted) return false;
+      notice = 'Открыта сохранённая копия без новых выделений. ' + error.message;
+    }
+  }
+  const data = await loadBook(record.book, signal);
+  if (signal?.aborted || (!notice && version !== loadVersion)) return false;
+  return openDocument(record.name, () => data, { historyRecord: record, pageHint, notice });
+}
+
+let highlightSaves = Promise.resolve();
+let highlightFailed = false;
+function highlight() {
+  const target = book;
+  const change = target?.apple && reader.highlightSelection();
+  if (!change) return;
+  highlightSaves = highlightSaves.then(async () => {
+    if (book !== target) throw new Error('Книга закрыта до сохранения.');
+    const data = await reader.saveDocument();
+    const hash = await bookKey(data);
+    await saveAppleBook(target.apple.name, target.apple.fileHash, hash, data.buffer);
+    target.apple.fileHash = hash;
+    if (highlightFailed && book === target) showStatus();
+    highlightFailed = false;
+  }).catch(async error => {
+    change.undo();
+    highlightFailed = true;
+    if (error.message !== 'BOOK_CHANGED') {
+      showStatus('Не удалось сохранить выделение. ' + error.message);
+      return;
+    }
+    if (book !== target) return;
+    await openAppleBook(target.apple.name, undefined, {
+      pageHint: page, notice: 'Книга изменилась в другой программе или на другом устройстве. Открыта новая версия. Выделите фразу ещё раз.',
+    });
+  }).catch(error => showStatus('Не удалось заново открыть книгу. ' + error.message));
 }
 
 function openFile(file) {
@@ -605,7 +663,14 @@ function ask({ text, explain = false }) {
   runChat(label, source, { question: label, explain, history, selection: source.text });
 }
 
-$('open-file').addEventListener('click', () => filePicker.click());
+$('open-file').addEventListener('click', () => $('open-panel').showModal());
+$('close-open').addEventListener('click', () => $('open-panel').close());
+$('choose-file').addEventListener('click', () => {
+  $('open-panel').close();
+  filePicker.click();
+});
+$('open-apple').addEventListener('click', () => $('open-panel').close());
+$('empty-open-apple').addEventListener('click', () => $('open-apple').click());
 $('empty-open-file').addEventListener('click', () => filePicker.click());
 filePicker.addEventListener('change', () => {
   openFile(filePicker.files[0]);
@@ -701,6 +766,11 @@ $('add-note').addEventListener('click', () => {
   document.getSelection()?.removeAllRanges();
   notes.add(noteSelection);
 });
+$('highlight').addEventListener('click', () => {
+  actions.hidden = true;
+  highlight();
+  document.getSelection()?.removeAllRanges();
+});
 currentPageOption.addEventListener('change', displaySource);
 question.addEventListener('input', syncControls);
 submitOnEnter(question, $('send-question'));
@@ -777,14 +847,19 @@ function runChat(label, source, discussion) {
 
 displayBook();
 createSettingsView();
-createHistoryView({
+createBookList('history', {
   list: () => libraryRequest({ action: 'libraryList' }),
-  async open(record, signal) {
-    const version = loadVersion;
-    const data = await loadBook(record.book, signal);
-    if (signal.aborted || version !== loadVersion) return false;
-    return openDocument(record.name, () => data, { historyRecord: record });
-  },
+  open: openRecord,
+  detail: record => 'Страница ' + record.page + ' из ' + record.pageCount,
+  empty: 'Здесь появятся книги, которые вы откроете.',
+  failure: 'Не удалось загрузить историю.',
+});
+createBookList('apple', {
+  list: async () => (await listAppleBooks()).map(name => ({ name })),
+  open: ({ name }, signal) => openAppleBook(name, signal),
+  detail: () => 'PDF',
+  empty: 'В Apple Books нет PDF.',
+  failure: 'Не удалось открыть список Apple Books.',
 });
 const startParams = new URLSearchParams(location.hash.slice(1));
 const startFile = startParams.get('file');
@@ -799,7 +874,7 @@ $('update-app').addEventListener('click', async event => {
     if (activeJob || notes.busy) notices.push('Текущий запрос будет прерван.');
     if (book && !book.inHistory) notices.push('После обновления потребуется снова выбрать файл книги.');
     if (notices.length && !window.confirm(notices.join('\n') + '\nОбновить приложение?')) return;
-    const resume = book?.inHistory ? { book: book.key, name: book.name, page: String(page) } : {};
+    const resume = book?.inHistory ? { book: book.key, name: book.name, page: String(page), ...(book.apple && { apple: book.apple.name }) } : {};
     if (document.body.classList.contains('show-notes')) resume.pane = 'notes';
     if (document.body.classList.contains('show-assistant')) resume.pane = 'chat';
     await chrome.storage.local.set({ reopenAfterUpdate: resume });
@@ -817,8 +892,9 @@ if (startParams.has('book') || startParams.has('pane')) {
   const pane = startParams.get('pane');
   async function restoreReader() {
     if (key && /^[a-f0-9]{64}$/.test(key)) {
-      const record = { book: key, name: startParams.get('name') || 'PDF', page: Number(startParams.get('page')) || 1 };
-      if (!await openDocument(record.name, () => loadBook(key), { pageHint: record.page, historyRecord: record })) return;
+      const record = { book: key, name: startParams.get('name') || 'PDF', page: Number(startParams.get('page')) || 1,
+        apple: startParams.get('apple') };
+      if (!await openRecord(record, undefined, record.page)) return;
     }
     if (pane === 'notes') openNotes();
     if (pane === 'chat') openChat();
