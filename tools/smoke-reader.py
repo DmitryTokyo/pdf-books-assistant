@@ -30,6 +30,20 @@ const runtime = {
       return {error: error.message};
     }
   },
+  async sendNativeMessage(name, message) {
+    if (message.type !== 'models') throw Error('Unexpected message ' + message.type);
+    return {
+      type: 'models', id: message.id,
+      models: [
+        {model: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', efforts: ['low', 'medium', 'high', 'max']},
+        {model: 'gpt-6-luna', name: 'GPT-6-Luna', efforts: ['low', 'medium']},
+      ],
+      defaults: {
+        short: {model: 'gpt-6.3-astra', effort: 'medium'},
+        long: {model: 'gpt-6.3-astra', effort: 'high'},
+      },
+    };
+  },
   connectNative(name) {
     if (name !== 'com.pdf_books_assistant.chrome') throw Error('Unexpected host ' + name);
     let onMessage, onDisconnect;
@@ -85,6 +99,7 @@ const runtime = {
           return;
         }
         window.runs.push(prompt);
+        (window.runSettings ??= []).push(message.settings);
         if (window.answerMode === 'hold') return;
         if (window.answerMode === 'stream') {
           let answer = '';
@@ -103,6 +118,15 @@ const runtime = {
   }
 };
 Object.defineProperty(window.chrome ??= {}, 'runtime', {value: runtime});
+Object.defineProperty(window.chrome, 'storage', {value: {local: {
+  async get(key) {
+    const value = localStorage.getItem('storage:' + key);
+    return value === null ? {} : {[key]: JSON.parse(value)};
+  },
+  async set(values) {
+    for (const [key, value] of Object.entries(values)) localStorage.setItem('storage:' + key, JSON.stringify(value));
+  },
+}}});
 """
 
 
@@ -377,6 +401,36 @@ def exercise_reader(page, book):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def exercise_settings(page):
+    page.goto(ORIGIN + "/reader.html")
+    page.locator("#open-settings").click()
+    expect(page.locator("#short-effort")).to_have_value("medium")
+    expect(page.locator("#long-effort")).to_have_value("high")
+    page.locator("#long-model").select_option("gpt-6-luna")
+    # Luna has no high level in this fixture, so the first supported level replaces it.
+    expect(page.locator("#long-effort")).to_have_value("low")
+    page.locator("#long-effort").select_option("medium")
+    expect(page.locator("#settings-status")).to_contain_text("Сохранено")
+    page.reload()
+    page.locator("#open-settings").click()
+    expect(page.locator("#long-model")).to_have_value("gpt-6-luna")
+    expect(page.locator("#long-effort")).to_have_value("medium")
+    page.evaluate("""async () => {
+      const {NativeClient} = await import('./native-client.js');
+      const client = new NativeClient();
+      await client.run('short');
+      await client.run('long', {synthesis: true});
+    }""")
+    assert page.evaluate("window.runSettings") == [
+        {"model": "gpt-6.3-astra", "effort": "medium"}, {"model": "gpt-6-luna", "effort": "medium"},
+    ]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#reset-settings").click()
+    expect(page.locator("#long-model")).to_have_value("gpt-6.3-astra")
+    expect(page.locator("#long-effort")).to_have_value("high")
+    page.wait_for_function("localStorage.getItem('storage:codexSettings') === '{}'")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", help="path to a Chromium executable")
@@ -396,10 +450,11 @@ def main():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             exercise_reader(page, book)
+            exercise_settings(page)
             assert not errors, errors
         finally:
             browser.close()
-    print("OK: PDF, search, selection, retry, citation, page context, cancel, summary, mobile layout.")
+    print("OK: PDF, search, selection, retry, citation, page context, cancel, summary, settings, mobile layout.")
 
 
 if __name__ == "__main__":

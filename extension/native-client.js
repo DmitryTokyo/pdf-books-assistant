@@ -1,3 +1,5 @@
+import { savedSettings } from './codex-settings.js';
+
 const hostName = 'com.pdf_books_assistant.chrome';
 
 export class NativeClient {
@@ -44,6 +46,7 @@ export class NativeClient {
   }
 
   async run(prompt, { signal, onDelta, synthesis = false } = {}) {
+    const settings = (await savedSettings())[synthesis ? 'long' : 'short'];
     signal?.throwIfAborted();
     if (this.#pending) throw new Error('Дождитесь завершения текущего запроса.');
     const port = this.#connect();
@@ -69,7 +72,7 @@ export class NativeClient {
       this.#pending = { id, onDelta, finish };
       signal?.addEventListener('abort', abort, { once: true });
       try {
-        port.postMessage({ type: 'run', id, prompt, synthesis });
+        port.postMessage({ type: 'run', id, prompt, synthesis, settings });
       } catch {
         finish(new Error('Не удалось отправить запрос локальному хосту.'));
       }

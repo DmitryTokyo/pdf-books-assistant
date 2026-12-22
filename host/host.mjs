@@ -1,4 +1,4 @@
-import { runCodex } from './codex.mjs';
+import { listModels, runCodex } from './codex.mjs';
 import { createBookTransfer, executeLibrary } from './library.mjs';
 
 // Chrome Native Messaging uses four native-endian bytes followed by UTF-8 JSON.
@@ -33,14 +33,15 @@ function disconnect() {
   process.stdin.destroy();
 }
 
-async function start(id, prompt, synthesis) {
+async function start(id, { prompt, synthesis, settings }) {
   const controller = new AbortController();
   active = { id, controller };
   let outcome;
   try {
     const text = await runCodex(prompt, {
       signal: controller.signal,
-      synthesis,
+      synthesis: synthesis === true,
+      settings,
       onDelta: (text) => send({ type: 'delta', id, text }),
     });
     outcome = { type: 'done', id, text };
@@ -50,6 +51,14 @@ async function start(id, prompt, synthesis) {
     active = undefined;
   }
   send(controller.signal.aborted ? { type: 'cancelled', id } : outcome);
+}
+
+async function sendModels(id) {
+  try {
+    send({ type: 'models', id, ...await listModels() });
+  } catch (error) {
+    send({ type: 'error', id, message: error.message });
+  }
 }
 
 async function finishNotes(id, chunks) {
@@ -113,6 +122,10 @@ function receive(message) {
     noteRequest = undefined;
     return;
   }
+  if (message.type === 'models') {
+    void sendModels(id);
+    return;
+  }
   if (message.type === 'cancel') {
     if (active?.id === id) active.controller.abort();
     return;
@@ -123,7 +136,7 @@ function receive(message) {
   } else if (active) {
     send({ type: 'error', id, message: 'Codex уже выполняет запрос в этой вкладке.' });
   } else {
-    void start(id, message.prompt, message.synthesis === true);
+    void start(id, message);
   }
 }
 

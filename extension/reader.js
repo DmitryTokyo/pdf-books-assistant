@@ -8,6 +8,7 @@ import { PdfReader } from './pdf-reader.js';
 import { createReaderNotes } from './reader-notes.js';
 import { cacheBook, loadBook } from './library-files.js';
 import { createHistoryView } from './history-view.js';
+import { createSettingsView } from './settings-view.js';
 
 const $ = (id) => document.getElementById(id);
 const native = new NativeClient();
@@ -772,6 +773,7 @@ function runChat(label, source, discussion) {
 }
 
 displayBook();
+createSettingsView();
 createHistoryView({
   list: () => libraryRequest({ action: 'libraryList' }),
   async open(record, signal) {

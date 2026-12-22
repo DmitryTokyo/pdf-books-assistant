@@ -24,6 +24,7 @@
       <button id="update-app" type="button" aria-label="Обновить приложение" title="Обновить приложение"><span aria-hidden="true">↻</span><span class="update-label"> Обновить приложение</span></button>
       <button id="open-history" type="button" aria-haspopup="dialog" aria-controls="history-panel">История</button>
       <button id="open-file" type="button">Открыть PDF</button>
+      <button id="open-settings" type="button" aria-haspopup="dialog" aria-controls="settings-panel" aria-label="Настройки" title="Настройки"><span aria-hidden="true">⚙</span></button>
     </div>
     <input id="file-picker" type="file" accept="application/pdf,.pdf" hidden>
   </header>
@@ -36,6 +37,42 @@
     <p id="history-status" role="status"></p>
     <button id="retry-history" type="button" hidden>Повторить</button>
     <ul id="history-list"></ul>
+  </dialog>
+
+  <dialog id="settings-panel" aria-labelledby="settings-title">
+    <div class="history-heading">
+      <h2 id="settings-title">Настройки</h2>
+      <button id="close-settings" class="icon-button" type="button" aria-label="Закрыть настройки" autofocus>×</button>
+    </div>
+    <p id="settings-status" role="status"></p>
+    <button id="retry-settings" type="button" hidden>Повторить</button>
+    <form id="settings-form" hidden>
+      <fieldset>
+        <legend>Короткие тексты</legend>
+        <p>Одна или две страницы и предварительный разбор частей большого раздела.</p>
+        <div class="form-field">
+          <label for="short-model">Модель</label>
+          <select id="short-model"></select>
+        </div>
+        <div class="form-field">
+          <label for="short-effort">Уровень рассуждений</label>
+          <select id="short-effort"></select>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Большие тексты</legend>
+        <p>Три страницы и больше, а также итоговый ответ по разделу, разобранному по частям.</p>
+        <div class="form-field">
+          <label for="long-model">Модель</label>
+          <select id="long-model"></select>
+        </div>
+        <div class="form-field">
+          <label for="long-effort">Уровень рассуждений</label>
+          <select id="long-effort"></select>
+        </div>
+      </fieldset>
+      <button id="reset-settings" type="button">Вернуть исходные</button>
+    </form>
   </dialog>
 
   <div class="pane-switcher" role="group" aria-label="Область просмотра">

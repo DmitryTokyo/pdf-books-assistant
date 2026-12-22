@@ -21,15 +21,16 @@ if (command === 'mcp') {
 }
 
 assert.equal(command, 'app-server');
-assert(args.includes('model="gpt-6.3-astra"'));
-const effort = process.env.EXPECTED_EFFORT || 'medium';
-assert(args.includes('model_reasoning_effort="' + effort + '"'));
-assert(args.includes('mcp_servers.browser={enabled=false,command="/usr/bin/false"}'));
-assert(args.includes('mcp_servers.drive={enabled=false,url="http://127.0.0.1:1/mcp"}'));
+if (!process.env.PDF_HOST_TEST_LIST) {
+  assert(args.includes('model="' + (process.env.EXPECTED_MODEL || 'gpt-6.3-astra') + '"'));
+  assert(args.includes('model_reasoning_effort="' + (process.env.EXPECTED_EFFORT || 'medium') + '"'));
+  assert(args.includes('mcp_servers.browser={enabled=false,command="/usr/bin/false"}'));
+  assert(args.includes('mcp_servers.drive={enabled=false,url="http://127.0.0.1:1/mcp"}'));
+  assert.equal(process.env.CODEX_EXEC_SERVER_URL, 'none');
+}
 const features = Object.fromEntries(args.filter((arg) => /^features\\..*=false$/.test(arg))
   .map((arg) => [arg.slice('features.'.length, -'=false'.length), false]));
 features.code_mode = { enabled: false };
-assert.equal(process.env.CODEX_EXEC_SERVER_URL, 'none');
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
 const event = (method, params) => send({ method, params: { threadId: 'thread', turnId: 'turn', ...params } });
 const done = (status, items = []) => event('turn/completed', { turn: { id: 'turn', status, items } });
@@ -38,9 +39,17 @@ for await (const line of createInterface({ input: process.stdin })) {
   const reply = (result) => send({ id, result });
   switch (method) {
     case 'initialize':
-      assert.equal(params.capabilities.experimentalApi, true);
+      if (!process.env.PDF_HOST_TEST_LIST) assert.equal(params.capabilities.experimentalApi, true);
       reply({});
       break;
+    case 'model/list': {
+      const supportedReasoningEfforts = ['low', 'max', 'ultra', 'persistent'].map((reasoningEffort) => ({ reasoningEffort }));
+      reply({ data: [
+        { model: 'gpt-6-luna', displayName: 'GPT-6-Luna', hidden: false, supportedReasoningEfforts },
+        { model: 'gpt-reserve', displayName: 'GPT-Reserve', hidden: true, supportedReasoningEfforts },
+      ], nextCursor: null });
+      break;
+    }
     case 'config/read':
       reply({ config: {
         features, web_search: 'disabled',
@@ -140,6 +149,25 @@ test('uses high effort for synthesis', { timeout: 5000 }, async t => {
   await read();
   await read();
   assert.equal((await read()).type, 'done');
+});
+
+test('uses the model and effort from the settings', { timeout: 5000 }, async t => {
+  const { send, read } = await createHost(t, { EXPECTED_MODEL: 'gpt-6-luna', EXPECTED_EFFORT: 'max' });
+  send({ type: 'run', id: 'custom', prompt: 'Текст', settings: { model: 'gpt-6-luna', effort: 'max' } });
+  await read();
+  await read();
+  assert.equal((await read()).type, 'done');
+  send({ type: 'run', id: 'unsafe', prompt: 'Текст', settings: { model: 'x"\nweb_search="live', effort: 'max' } });
+  assert.match((await read()).message, /Неверная модель/);
+});
+
+test('lists visible models without agent-only effort levels', { timeout: 5000 }, async t => {
+  const { send, read } = await createHost(t, { PDF_HOST_TEST_LIST: '1' });
+  send({ type: 'models', id: 'list' });
+  const reply = await read();
+  assert.equal(reply.type, 'models');
+  assert.deepEqual(reply.models, [{ model: 'gpt-6-luna', name: 'GPT-6-Luna', efforts: ['low', 'max'] }]);
+  assert.deepEqual(reply.defaults.long, { model: 'gpt-6.3-astra', effort: 'high' });
 });
 
 test('cancels a running Codex turn and rejects an interactive approval', { timeout: 5_000 }, async (t) => {
