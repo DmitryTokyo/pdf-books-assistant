@@ -169,6 +169,17 @@ def main():
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             if args.keep:
                 page.screenshot(path=args.keep / "narrow.png")
+
+            for agent, visible in (("Macintosh", True), ("Windows NT 10.0", False), ("X11; Linux x86_64", False)):
+                other = browser.new_page()
+                other.on("pageerror", lambda error: errors.append(str(error)))
+                other.add_init_script(f"Object.defineProperty(navigator, 'userAgent', {{ value: '{agent}' }})")
+                other.goto(reader["ORIGIN"] + "/reader.html")
+                expect(other.locator("#empty-open-apple")).to_be_visible(visible=visible)
+                other.locator("#open-file").click()
+                expect(other.locator("#choose-file")).to_be_visible()
+                expect(other.locator("#open-apple")).to_be_visible(visible=visible)
+                other.close()
             assert not errors, errors
         finally:
             browser.close()

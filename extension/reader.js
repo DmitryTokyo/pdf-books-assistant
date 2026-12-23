@@ -757,6 +757,8 @@ $('choose-file').addEventListener('click', () => {
   $('open-panel').close();
   filePicker.click();
 });
+// Apple Books exists only on macOS.
+$('open-apple').hidden = $('empty-open-apple').hidden = !navigator.userAgent.includes('Macintosh');
 $('open-apple').addEventListener('click', () => $('open-panel').close());
 $('empty-open-apple').addEventListener('click', () => $('open-apple').click());
 $('empty-open-file').addEventListener('click', () => filePicker.click());
