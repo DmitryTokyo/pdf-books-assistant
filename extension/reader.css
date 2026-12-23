@@ -133,6 +133,11 @@ input:not([type=checkbox]), select, textarea {
 }
 .document-status { inset: auto 12px 12px; max-width: 570px; max-height: 42%; overflow: auto; margin: auto; }
 .document-popover { z-index: 3; inset: 7px 10px auto auto; display: flex; flex-direction: column; width: min(390px, calc(100% - 20px)); max-height: min(480px, calc(100% - 14px)); overflow: auto; }
+#highlights-query { flex: none; }
+#highlights-status, #highlights-file { margin: 0; color: var(--muted); font-size: 13px; }
+#highlights-file { flex: none; margin-bottom: 8px; overflow-wrap: anywhere; user-select: text; }
+#highlights-file:empty { display: none; }
+.highlights-bar { flex: none; margin: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 #search-status { margin: 8px 2px; color: var(--muted); font-size: 12px; }
 .document-results { overflow: auto; overscroll-behavior: contain; }

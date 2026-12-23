@@ -6,6 +6,7 @@ from pathlib import Path
 from runpy import run_path
 import shutil
 from tempfile import TemporaryDirectory
+import time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -32,6 +33,34 @@ def highlight(page, number, text):
     expect(layer).to_contain_text(text)
     layer.locator("span", has_text=text).first.select_text()
     page.locator("#highlight").click()
+
+
+def check_highlights(page, keep=None):
+    page.locator("#toggle-highlights").click()
+    rows = page.locator("#highlights-results button")
+    expect(rows).to_have_text(["стр. 1 · Задача книги состоит в изучении деревьев.",
+                               "стр. 2 · Берёза отличается белой корой."])
+    if keep:
+        page.screenshot(path=keep / "highlights.png")
+    page.locator("#highlights-query").fill("ЗАДАЧА  книги")
+    expect(rows).to_have_count(1)
+    rows.click()
+    expect(page.locator("#page-number")).to_have_value("1")
+    expect(page.locator("#highlights-panel")).to_be_hidden()
+    page.locator("#toggle-highlights").click()
+    page.locator("#highlights-query").fill("")
+    rows.last.click()
+    expect(page.locator("#page-number")).to_have_value("2")
+
+
+def wait_export(folder, count):
+    for _ in range(100):
+        files = list(folder.glob("*.md"))
+        if files and f"Highlights: {count}\n" in files[0].read_text():
+            assert len(files) == 1
+            return files[0].read_text()
+        time.sleep(.1)
+    raise AssertionError(f"The text file does not have {count} highlights")
 
 
 def yellow_pixels(page, number):
@@ -90,6 +119,9 @@ def main():
             highlight(page, 2, "Берёза")
             second = wait_change(page, book, first)
             assert second.count(b"/Highlight") >= 2
+            exported = wait_export(work / "notes/highlights", 2)
+            assert "> Задача книги состоит в изучении деревьев." in exported
+            check_highlights(page, args.keep)
             if args.keep:
                 shutil.copy(book, args.keep / "highlighted.pdf")
                 page.locator("#open-file").click()
@@ -107,6 +139,7 @@ def main():
             rows.click()
             expect(page.locator("#page-number")).to_have_value("2")
             wait_yellow(page, 2)
+            check_highlights(page)
 
             # Another program changed the file. The reader must keep that version.
             changed = second + b"\n% other program\n"
@@ -117,6 +150,20 @@ def main():
             highlight(page, 2, "Деревья")
             wait_change(page, book, changed)
             assert [path.name for path in folder.iterdir()] == [book.name]
+            wait_export(work / "notes/highlights", 3)
+
+            # Another device changed the open file. The button must read the file again.
+            book.write_bytes(first)
+            page.locator("#question").fill("Черновик")
+            page.locator("#toggle-highlights").click()
+            page.locator("#sync-highlights").click()
+            expect(page.locator("#highlights-status")).to_have_text("Всего: 1")
+            expect(page.locator("#highlights-file")).to_contain_text("Файл для агента")
+            expect(page.locator("#question")).to_have_value("Черновик")
+            wait_export(work / "notes/highlights", 1)
+            if args.keep:
+                page.screenshot(path=args.keep / "synced.png")
+            page.locator("#toggle-highlights").click()
 
             page.set_viewport_size({"width": 390, "height": 830})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -125,7 +172,7 @@ def main():
             assert not errors, errors
         finally:
             browser.close()
-    print("OK: Apple Books list, highlights in the file, stable history, external change.")
+    print("OK: Apple Books list, highlights in the file, stable history, external change, text file for agents.")
 
 
 if __name__ == "__main__":

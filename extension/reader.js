@@ -7,7 +7,7 @@ import { providerName } from './model-settings.js';
 import { openChat, openNotes, submitOnEnter } from './reader-layout.js';
 import { PdfReader } from './pdf-reader.js';
 import { createReaderNotes } from './reader-notes.js';
-import { cacheBook, linkAppleBook, listAppleBooks, loadAppleBook, loadBook, saveAppleBook } from './library-files.js';
+import { cacheBook, linkAppleBook, listAppleBooks, loadAppleBook, loadBook, saveAppleBook, writeHighlights } from './library-files.js';
 import { createBookList } from './history-view.js';
 import { createSettingsView } from './settings-view.js';
 
@@ -175,12 +175,16 @@ function setZoom(scale) {
 }
 
 function setPopover(name) {
-  for (const item of ['outline', 'search']) {
+  for (const item of ['outline', 'highlights', 'search']) {
     $(item + '-panel').hidden = item !== name;
     $('toggle-' + item).setAttribute('aria-expanded', String(item === name));
   }
   if (name === 'outline') $('outline-results').querySelector('button')?.focus();
   if (name === 'search') $('search-query').focus();
+  if (name === 'highlights') {
+    $('highlights-query').focus();
+    void loadHighlights();
+  }
 }
 
 function documentResult(text, position, heading = null) {
@@ -194,6 +198,34 @@ function documentResult(text, position, heading = null) {
     $('pdf-pages').focus({ preventScroll: true });
   });
   return button;
+}
+
+let highlights = [];
+async function loadHighlights() {
+  const target = book;
+  highlights = [];
+  $('highlights-results').replaceChildren();
+  $('highlights-status').textContent = 'Собираю Highlights…';
+  try {
+    const found = await reader.getHighlights();
+    if (book !== target) return;
+    highlights = found;
+    displayHighlights();
+  } catch {
+    if (book === target) $('highlights-status').textContent = 'Не удалось прочитать Highlights.';
+  }
+}
+
+function displayHighlights() {
+  const normal = text => text.replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru');
+  const query = normal($('highlights-query').value);
+  const found = highlights.filter(({ text, note }) => normal(text + ' ' + note).includes(query));
+  $('highlights-status').textContent = !highlights.length ? 'В этой книге пока нет Highlights.'
+    : query ? 'Найдено: ' + found.length + ' из ' + highlights.length : 'Всего: ' + highlights.length;
+  $('highlights-results').replaceChildren(...found.map(item => documentResult(
+    pageText(item.page) + ' · ' + (item.text || 'Без текста') + (item.note ? ' · Заметка: ' + item.note : ''),
+    item.page, item,
+  )));
 }
 
 function pageText(position) {
@@ -216,6 +248,8 @@ function displayBook() {
   $('search-results').replaceChildren();
   $('search-status').hidden = true;
   $('search-query').value = '';
+  $('highlights-query').value = '';
+  $('highlights-file').textContent = '';
   summaryChapter.replaceChildren(new Option('Выбрать диапазон вручную', ''));
   $('summary-chapter-field').hidden = !book?.outline.length;
   summaryRange.value = '';
@@ -285,6 +319,8 @@ function syncControls() {
   $('summarize').disabled = !ready || !validRange;
   $('explain-range').disabled = !ready || !validRange;
   $('explain').disabled = !ready || !quote;
+  // A new version of the book stops the current answer.
+  $('sync-highlights').disabled = !ready;
   $('add-note').disabled = !book || !quote || notes.busy;
   question.disabled = !ready;
   $('send-question').disabled = !ready || !question.value.trim();
@@ -381,6 +417,8 @@ async function openDocument(name, read, { pageHint, historyRecord, apple, notice
     rememberPage(resumePage);
     displayBook();
     showStatus(historyError);
+    const opened = book;
+    highlightSaves = highlightSaves.then(() => exportHighlights(opened));
     document.title = name + ' · Помощник для PDF';
     return true;
   } catch (error) {
@@ -410,7 +448,7 @@ async function openRecord(record, signal, pageHint) {
       return await openAppleBook(record.apple, signal, { pageHint });
     } catch (error) {
       if (signal?.aborted) return false;
-      notice = 'Открыта сохранённая копия без новых выделений. ' + error.message;
+      notice = 'Открыта сохранённая копия без новых Highlights. ' + error.message;
     }
   }
   const data = await loadBook(record.book, signal);
@@ -436,14 +474,64 @@ function highlight() {
     change.undo();
     highlightFailed = true;
     if (error.message !== 'BOOK_CHANGED') {
-      showStatus('Не удалось сохранить выделение. ' + error.message);
+      showStatus('Не удалось сохранить Highlight. ' + error.message);
       return;
     }
     if (book !== target) return;
     await openAppleBook(target.apple.name, undefined, {
       pageHint: page, notice: 'Книга изменилась в другой программе или на другом устройстве. Открыта новая версия. Выделите фразу ещё раз.',
     });
-  }).catch(error => showStatus('Не удалось заново открыть книгу. ' + error.message));
+  }).catch(error => showStatus('Не удалось заново открыть книгу. ' + error.message))
+    .then(() => exportHighlights(target));
+}
+
+// Write the marks of the open book to a text file for agents.
+async function exportHighlights(target) {
+  if (book !== target || !target.inHistory) return;
+  try {
+    const found = await reader.getHighlights();
+    if (book !== target) return;
+    const path = await writeHighlights({
+      book: target.key, name: target.name, apple: Boolean(target.apple),
+      highlights: found.map(({ page: position, text, note }) => ({ page: pageText(position), text, note })),
+    });
+    if (book === target) $('highlights-file').textContent = path ? 'Файл для агента: ' + path : '';
+  } catch (error) {
+    if (book === target) $('highlights-file').textContent = 'Не удалось записать файл для агента. ' + error.message;
+  }
+}
+
+// Get the marks that another device added to the open Apple Books file.
+function syncHighlights() {
+  const target = book;
+  if (!target) return;
+  $('highlights-file').textContent = 'Синхронизирую…';
+  highlightSaves = highlightSaves.then(async () => {
+    if (book !== target) return;
+    if (target.apple) {
+      const data = await loadAppleBook(target.apple.name);
+      const changed = await bookKey(data) !== target.apple.fileHash;
+      if (book !== target) return;
+      if (changed) {
+        if (activeJob || notes.busy || notes.hasDrafts) {
+          $('highlights-file').textContent = 'В книге есть изменения. Дождитесь ответа, сохраните заметку и повторите.';
+          return;
+        }
+        const scale = zoom;
+        const draft = question.value;
+        if (!await openDocument(target.name, () => new Blob([data]), { apple: target.apple.name, pageHint: page })) return;
+        setZoom(scale);
+        question.value = draft;
+        syncControls();
+        setPopover('highlights');
+        return;
+      }
+    }
+    await exportHighlights(target);
+    if (book === target) await loadHighlights();
+  }).catch(error => {
+    if (book === target) $('highlights-file').textContent = 'Не удалось синхронизировать. ' + error.message;
+  });
 }
 
 function openFile(file) {
@@ -704,18 +792,18 @@ $('page-number').addEventListener('blur', () => { $('page-number').value = page;
 $('zoom-out').addEventListener('click', () => setZoom(zoom - .25));
 $('zoom-in').addEventListener('click', () => setZoom(zoom + .25));
 $('zoom-reset').addEventListener('click', () => setZoom(1));
-for (const name of ['search', 'outline']) {
+for (const name of ['search', 'highlights', 'outline']) {
   $('toggle-' + name).addEventListener('click', () => setPopover($(name + '-panel').hidden ? name : null));
 }
 document.addEventListener('pointerdown', (event) => {
-  if (!event.target.closest('.document-popover, #toggle-search, #toggle-outline') &&
-      (!$('search-panel').hidden || !$('outline-panel').hidden)) setPopover(null);
+  if (!event.target.closest('.document-popover, .document-tools') &&
+      document.querySelector('.document-popover:not([hidden])')) setPopover(null);
 });
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     actions.hidden = true;
-    const opened = ['search', 'outline'].find(name => !$(name + '-panel').hidden);
+    const opened = ['search', 'highlights', 'outline'].find(name => !$(name + '-panel').hidden);
     if (opened) {
       setPopover(null);
       $('toggle-' + opened).focus();
@@ -728,6 +816,8 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+$('highlights-query').addEventListener('input', displayHighlights);
+$('sync-highlights').addEventListener('click', syncHighlights);
 $('search-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const query = $('search-query').value.trim();

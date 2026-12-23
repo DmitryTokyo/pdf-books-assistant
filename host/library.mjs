@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, constants, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,6 +35,35 @@ function withAppleAccess(use) {
     if (error.code === 'ENOENT') throw new Error('Файл или папка Apple Books не найдены на этом Mac.');
     throw error;
   }
+}
+
+function oneLine(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+// Write all marks of a book to one Markdown file for agents. The PDF stays the source.
+function writeHighlights(directory, { book, name, highlights }) {
+  if (typeof name !== 'string' || !name.trim() || !Array.isArray(highlights)) throw new Error('Неверный список Highlights.');
+  const title = oneLine(name.replace(/\.pdf$/i, ''));
+  // The key keeps books with the same name apart.
+  const file = title.replace(/[/:\0]/g, '-').replace(/^\.+/, '').slice(0, 100) + ' ' + book.slice(0, 8) + '.md';
+  const path = join(directory, 'highlights', file);
+  if (!highlights.length && !hasFile(path)) return null;
+  const lines = ['# ' + title, '', 'Файл обновляет Помощник для PDF. Ваши правки здесь не сохранятся.', '',
+    'Книга: `' + bookPath(directory, book) + '`', '', 'Highlights: ' + highlights.length];
+  for (const { page, text, note } of highlights) {
+    lines.push('', '## ' + oneLine(page), '', '> ' + (oneLine(text) || 'Без текста'));
+    if (oneLine(note)) lines.push('', 'Заметка: ' + oneLine(note));
+  }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const draft = join(dirname(path), randomUUID() + '.partial');
+  try {
+    writeFileSync(draft, lines.join('\n') + '\n', { mode: 0o600 });
+    renameSync(draft, path);
+  } finally {
+    rmSync(draft, { force: true });
+  }
+  return path;
 }
 
 function matchesBook(path, book) {
@@ -83,6 +112,11 @@ export function executeLibrary(request, directory = projectDirectory, apple = ap
       if (linked) return linked.book;
       db.prepare('INSERT OR REPLACE INTO apple_books(name,book) VALUES(?,?)').run(request.name, book);
       return book;
+    }
+    if (action === 'libraryHighlights') {
+      // The stored copy of an Apple Books file is older than the live file. It must not replace newer marks.
+      const linked = db.prepare('SELECT 1 FROM apple_books WHERE book=?').get(book);
+      return linked && !request.apple ? null : writeHighlights(directory, request);
     }
     if (action === 'libraryVisit') {
       const { name, pageCount } = request;

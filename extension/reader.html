@@ -129,6 +129,7 @@
         </div>
         <div class="document-tools">
           <button id="toggle-outline" type="button" aria-expanded="false" aria-controls="outline-panel">Оглавление</button>
+          <button id="toggle-highlights" type="button" aria-expanded="false" aria-controls="highlights-panel">Highlights</button>
           <button id="toggle-search" type="button" aria-expanded="false" aria-controls="search-panel">Поиск</button>
         </div>
       </div>
@@ -147,10 +148,20 @@
         <div id="selection-actions" class="selection-actions" role="group" aria-label="Действия с выделением" hidden>
           <button id="explain" type="button">Объяснить</button>
           <button id="add-note" type="button">Добавить заметку</button>
-          <button id="highlight" type="button" hidden>Выделить</button>
+          <button id="highlight" type="button" hidden>Highlight</button>
         </div>
         <section id="outline-panel" class="document-popover" aria-label="Оглавление" hidden>
           <div id="outline-results" class="document-results"></div>
+        </section>
+        <section id="highlights-panel" class="document-popover" aria-label="Highlights" hidden>
+          <label class="visually-hidden" for="highlights-query">Найти в Highlights</label>
+          <input id="highlights-query" type="search" placeholder="Найти в Highlights">
+          <div class="highlights-bar">
+            <p id="highlights-status" role="status"></p>
+            <button id="sync-highlights" type="button">Синхронизировать</button>
+          </div>
+          <p id="highlights-file" role="status"></p>
+          <div id="highlights-results" class="document-results"></div>
         </section>
         <section id="search-panel" class="document-popover" aria-label="Поиск по PDF" hidden>
           <form id="search-form">

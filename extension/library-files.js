@@ -77,6 +77,10 @@ export function linkAppleBook(name, book, pageCount) {
   return requestNotes({ action: 'libraryLink', name, book, pageCount });
 }
 
+export function writeHighlights(request) {
+  return requestNotes({ action: 'libraryHighlights', ...request });
+}
+
 export function loadAppleBook(name, signal) {
   return receiveBook({ apple: name }, signal);
 }

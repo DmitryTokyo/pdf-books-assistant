@@ -1,6 +1,6 @@
 import { readOutline } from './pdf-outline.js';
 import { joinPageText, readSectionBoundary } from './pdf-section-text.js';
-import { AnnotationEditorType, AnnotationMode, GlobalWorkerOptions, TextLayer, getDocument } from "./vendor/build/pdf.mjs";
+import { AnnotationEditorType, AnnotationMode, AnnotationType, GlobalWorkerOptions, TextLayer, getDocument } from "./vendor/build/pdf.mjs";
 import { PdfMouseSelection } from "./pdf-mouse-selection.js";
 import { highlightShape, mergeLines } from "./pdf-highlight.js";
 
@@ -11,6 +11,9 @@ const PAGE_GUTTER = 24;
 const PDF_TO_CSS_UNITS = 96 / 72;
 const MAX_CANVAS_PIXELS = 5_000_000;
 const SEARCH_LIMIT = 60;
+const TEXT_MARKS = new Set([
+  AnnotationType.HIGHLIGHT, AnnotationType.UNDERLINE, AnnotationType.SQUIGGLY, AnnotationType.STRIKEOUT,
+]);
 const HIGHLIGHT_COLOR = [255, 226, 89];
 
 function readSelectedText(range, layer) {
@@ -92,6 +95,7 @@ export class PdfReader {
   #currentPage = 0;
   #navigationTop = null;
   #highlightId = 0;
+  #added = new Map();
   #searchId = 0;
   #renderFrame = 0;
   #selectionFrame = 0;
@@ -168,6 +172,7 @@ export class PdfReader {
     this.#observer.disconnect();
     this.#searchId += 1;
     this.#text.clear();
+    this.#added.clear();
     this.#mouseSelection.finish();
     for (const page of this.#active) this.#unrender(page);
     this.#pages = [];
@@ -223,13 +228,15 @@ export class PdfReader {
       if (!lines.length) continue;
       // The editor prefix makes PDF.js write the entry as a new annotation.
       const key = `pdfjs_internal_editor_assistant_${this.#highlightId++}`;
+      const shape = highlightShape(lines, (x, y) => viewport.convertToPdfPoint(x, y));
+      this.#added.set(key, { page: record.number, text: readSelectedText(range, layer), note: "", rect: shape.rect });
       storage.setValue(key, {
         annotationType: AnnotationEditorType.HIGHLIGHT,
         color: HIGHLIGHT_COLOR,
         opacity: 1,
         pageIndex: record.number - 1,
         rotation: 0,
-        ...highlightShape(lines, (x, y) => viewport.convertToPdfPoint(x, y)),
+        ...shape,
       });
       added.push({ key, record });
     }
@@ -238,9 +245,32 @@ export class PdfReader {
     return added.length ? {
       undo: () => {
         for (const { key } of added) storage.remove(key);
-        if (pdf === this.#pdf) this.#repaint(added);
+        if (pdf !== this.#pdf) return;
+        for (const { key } of added) this.#added.delete(key);
+        this.#repaint(added);
       },
     } : null;
+  }
+
+  // Return the marks of the file and the marks added after it was opened, in reading order.
+  async getHighlights() {
+    const pdf = this.#pdf;
+    const found = await pdf.getAnnotationsByType(TEXT_MARKS);
+    const pages = [...new Set(found.map(({ pageIndex }) => pageIndex + 1))];
+    // Only the annotations of a page include the text below a mark.
+    const saved = await Promise.all(pages.map(async number => {
+      const annotations = await (await pdf.getPage(number)).getAnnotations();
+      return annotations.filter(({ annotationType }) => TEXT_MARKS.has(annotationType)).map(item => ({
+        page: number, text: item.overlaidText ?? "", note: item.contentsObj?.str ?? "", rect: item.rect,
+      }));
+    }));
+    if (pdf !== this.#pdf) return [];
+    return [...saved.flat(), ...this.#added.values()]
+      .map(({ page, text, note, rect }) => ({
+        page, text: text.replace(/\s+/g, " ").trim(), note: note.replace(/\s+/g, " ").trim(),
+        point: { x: rect[0], y: rect[3] },
+      }))
+      .sort((left, right) => left.page - right.page || right.point.y - left.point.y);
   }
 
   saveDocument() {

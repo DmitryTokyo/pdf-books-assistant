@@ -116,5 +116,18 @@ test('replaces an Apple Books file only when nobody changed it, and keeps its bo
   assert.deepEqual(readFileSync(file), marked);
   assert.deepEqual(readdirSync(apple).sort(), ['Книга.pdf', 'Роман.epub'].sort());
   assert.throws(() => frame({ type: 'book-download', apple: '../notes.sqlite' }), /имя/);
+
+  const write = (highlights, live = true) => run({ action: 'libraryHighlights', book, name: 'Книга.pdf', apple: live, highlights });
+  assert.equal(write([]), null);
+  const path = write([{ page: 'стр. 3', text: 'Первая\nмысль', note: 'обсудить' }, { page: 'стр. 4', text: '', note: '' }]);
+  assert.equal(path, join(directory, 'highlights', 'Книга ' + book.slice(0, 8) + '.md'));
+  const text = readFileSync(path, 'utf8');
+  assert.match(text, /## стр\. 3\n\n> Первая мысль\n\nЗаметка: обсудить\n\n## стр\. 4\n\n> Без текста\n$/);
+  assert.equal(write([], false), null);
+  assert.equal(readFileSync(path, 'utf8'), text);
+  write([]);
+  assert.match(readFileSync(path, 'utf8'), /Highlights: 0\n$/);
+  assert.deepEqual(readdirSync(join(directory, 'highlights')), [path.split('/').at(-1)]);
+
   assert.equal(link(hash(marked), 9), hash(marked));
 });
